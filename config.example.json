@@ -10,6 +10,7 @@
     "wp365": { "enabled": true },
     "glodls": { "enabled": true },
     "rargb": { "enabled": true },
-    "btbtla": { "enabled": true }
+    "btbtla": { "enabled": true },
+    "torrentio": { "enabled": true }
   }
 }

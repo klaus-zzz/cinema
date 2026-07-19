@@ -27,6 +27,7 @@ CONFIG_PATHS = [
     SCRIPT_DIR.parent / "config.json",
     Path.home() / ".cinema-manager" / "config.json",
 ]
+DEFAULT_CONFIG_PATH = SCRIPT_DIR.parent / "config.example.json"
 SUPPORTED_SOURCES = {"baidu", "xunlei", "torrent"}
 SUPPORTED_HOSTS = {
     "baidu": {"pan.baidu.com"},
@@ -35,7 +36,7 @@ SUPPORTED_HOSTS = {
 
 
 def load_config() -> dict:
-    for path in CONFIG_PATHS:
+    for path in [*CONFIG_PATHS, DEFAULT_CONFIG_PATH]:
         if path.exists():
             with open(path) as file:
                 return json.load(file)
@@ -242,14 +243,24 @@ def is_supported_download_link(source: str, link: object) -> bool:
         return False
 
 
+def resolve_imdb_id_from_config(query: str, config: dict) -> str | None:
+    """延迟导入片名解析器，保持核心搜索可独立使用。"""
+    from recommendation import resolve_imdb_id_from_config as resolver
+    return resolver(query, config)
+
+
 def find_best_download(
     query: str,
     config: dict,
     plugins: list[ResourcePlugin] | None = None,
+    resource_filter=None,
+    imdb_id: str | None = None,
 ) -> dict | None:
     """返回最高分且能成功解析的百度、迅雷或 magnet 链接。"""
     active_plugins = load_plugins(config) if plugins is None else plugins
     candidates = []
+    resolved_imdb_id = imdb_id
+    imdb_resolution_attempted = imdb_id is not None
 
     try:
         # 插件列表本身也可能是惰性迭代器，因此整个收集阶段都隔离 stdout。
@@ -266,7 +277,20 @@ def find_best_download(
 
                 print(f"🔍 正在搜索 {display_name}...", file=sys.stderr)
                 try:
-                    results = plugin.search(query)
+                    search_by_imdb_id = getattr(plugin, "search_by_imdb_id", None)
+                    if callable(search_by_imdb_id):
+                        if not imdb_resolution_attempted:
+                            imdb_resolution_attempted = True
+                            try:
+                                resolved_imdb_id = resolve_imdb_id_from_config(query, config)
+                            except Exception:
+                                print("⚠️  电影 IMDb ID 解析失败，继续使用其他来源。", file=sys.stderr)
+                        if resolved_imdb_id:
+                            results = search_by_imdb_id(resolved_imdb_id)
+                        else:
+                            results = plugin.search(query)
+                    else:
+                        results = plugin.search(query)
                     for resource in results:
                         try:
                             source_value = resource.source
@@ -275,6 +299,8 @@ def find_best_download(
                                 raise TypeError("候选 source/title 必须是字符串")
                             source = source_value.lower()
                             if source not in SUPPORTED_SOURCES:
+                                continue
+                            if resource_filter is not None and not resource_filter(resource):
                                 continue
                             score = _score_title(title)
                             candidates.append(
@@ -337,6 +363,22 @@ def cmd_auto(
     return cmd_search(query, config, plugins=plugins)
 
 
+def _resource_matches_movie(resource_title: object, movie: dict) -> bool:
+    """要求资源标题明确包含推荐电影的本地片名或原片名。"""
+    if not isinstance(resource_title, str):
+        return False
+    normalized_resource = re.sub(r"[\W_]+", " ", resource_title.casefold()).strip()
+    padded_resource = f" {normalized_resource} "
+    for key in ("title", "original_title"):
+        value = movie.get(key)
+        if not isinstance(value, str):
+            continue
+        normalized_title = re.sub(r"[\W_]+", " ", value.casefold()).strip()
+        if normalized_title and f" {normalized_title} " in padded_resource:
+            return True
+    return False
+
+
 def find_recommended_download(
     genre: str,
     config: dict,
@@ -369,8 +411,27 @@ def find_recommended_download(
             if year:
                 queries.insert(0, f"{search_title} {year}")
             for query in queries:
-                download = find_best_download(query, config, plugins=active_plugins)
+                download = find_best_download(
+                    query,
+                    config,
+                    plugins=active_plugins,
+                    resource_filter=lambda resource: _resource_matches_movie(
+                        resource.title,
+                        movie,
+                    ),
+                    imdb_id=(
+                        movie.get("imdb_id")
+                        if isinstance(movie.get("imdb_id"), str) and movie.get("imdb_id")
+                        else None
+                    ),
+                )
                 if download is None:
+                    continue
+                if not _resource_matches_movie(download.get("title"), movie):
+                    print(
+                        f"⚠️  {download.get('site', 'unknown')} 返回的资源标题与推荐电影不匹配，继续回退。",
+                        file=sys.stderr,
+                    )
                     continue
                 result = dict(movie)
                 result.update({

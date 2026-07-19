@@ -133,6 +133,114 @@ class RecommendationReviewRegressionTests(unittest.TestCase):
                 self.assertNotIn("omdb-secret", message)
                 self.assertNotIn(upstream_error, message)
 
+    def test_recommend拒绝错片资源并继续尝试原片名(self):
+        class MismatchedPlugin:
+            name = "mismatched"
+            display_name = "错片测试源"
+
+            def __init__(self):
+                self.queries = []
+
+            def search(self, query, page=1):
+                self.queries.append(query)
+                if query.startswith("致命魔术"):
+                    return [ResourceResult(
+                        "Another Movie 2024 2160p BluRay",
+                        "baidu",
+                        "wrong",
+                    )]
+                if query == "The Prestige 2006":
+                    return [ResourceResult(
+                        "The Prestige 2006 1080p BluRay",
+                        "baidu",
+                        "correct",
+                    )]
+                return []
+
+            def extract_link(self, resource):
+                return {
+                    "wrong": "https://pan.baidu.com/s/wrong-movie",
+                    "correct": "https://pan.baidu.com/s/the-prestige",
+                }[resource.url]
+
+        movie = {
+            "title": "致命魔术",
+            "original_title": "The Prestige",
+            "year": "2006",
+            "imdb_id": "tt0482571",
+            "imdb_rating": 8.5,
+            "imdb_votes": 1583310,
+            "genre": "Drama, Mystery, Sci-Fi",
+        }
+        plugin = MismatchedPlugin()
+
+        result = cmd_recommend(
+            "悬疑",
+            {},
+            plugins=[plugin],
+            recommender=lambda genre, rating, votes, config: [movie],
+        )
+
+        self.assertEqual("https://pan.baidu.com/s/the-prestige", result["url"])
+        self.assertEqual("The Prestige 2006 1080p BluRay", result["resource_title"])
+        self.assertEqual(
+            ["致命魔术 2006", "致命魔术", "The Prestige 2006"],
+            plugin.queries,
+        )
+
+    def test_recommend同一查询会跳过高分错片并选择正确次优候选(self):
+        class MixedResultsPlugin:
+            name = "mixed"
+            display_name = "混合结果测试源"
+
+            def __init__(self):
+                self.queries = []
+                self.extracted = []
+
+            def search(self, query, page=1):
+                self.queries.append(query)
+                return [
+                    ResourceResult(
+                        "Another Movie 2024 2160p BluRay",
+                        "baidu",
+                        "wrong",
+                    ),
+                    ResourceResult(
+                        "Prisoners 2013 1080p WEB-DL",
+                        "baidu",
+                        "correct",
+                    ),
+                ]
+
+            def extract_link(self, resource):
+                self.extracted.append(resource.url)
+                return {
+                    "wrong": "https://pan.baidu.com/s/wrong-movie",
+                    "correct": "https://pan.baidu.com/s/prisoners",
+                }[resource.url]
+
+        movie = {
+            "title": "Prisoners",
+            "original_title": "Prisoners",
+            "year": "2013",
+            "imdb_id": "tt1392214",
+            "imdb_rating": 8.2,
+            "imdb_votes": 850000,
+            "genre": "Crime, Drama, Mystery",
+        }
+        plugin = MixedResultsPlugin()
+
+        result = cmd_recommend(
+            "悬疑",
+            {},
+            plugins=[plugin],
+            recommender=lambda genre, rating, votes, config: [movie],
+        )
+
+        self.assertEqual("https://pan.baidu.com/s/prisoners", result["url"])
+        self.assertEqual(["Prisoners 2013"], plugin.queries)
+        self.assertEqual(["correct"], plugin.extracted)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,7 @@ def _request_json(base_url: str, params: dict, service: str, opener) -> dict:
 
 
 class TMDbClient:
-    """TMDb v3 电影分类与发现客户端。"""
+    """TMDb v3 电影分类、发现与片名解析客户端。"""
 
     def __init__(self, api_key: str, opener=None):
         if not isinstance(api_key, str) or not api_key.strip():
@@ -78,6 +78,82 @@ class TMDbClient:
         if not isinstance(movies, list):
             raise RecommendationError("TMDb 返回了无效的电影列表。")
         return [movie for movie in movies if isinstance(movie, dict)][:limit]
+
+    def search_movies(
+        self,
+        query: str,
+        language: str = "zh-CN",
+        year: str = "",
+        limit: int = 3,
+    ) -> list[dict]:
+        """只搜索电影条目，供明确片名解析 IMDb ID。"""
+        if not isinstance(query, str) or not query.strip():
+            return []
+        params = {
+            "api_key": self.api_key,
+            "query": query.strip(),
+            "include_adult": "false",
+            "language": language,
+            "page": 1,
+        }
+        if year:
+            params["year"] = year
+        payload = _request_json(
+            "https://api.themoviedb.org/3/search/movie",
+            params,
+            "TMDb",
+            self.opener,
+        )
+        movies = payload.get("results")
+        if not isinstance(movies, list):
+            raise RecommendationError("TMDb 返回了无效的电影搜索结果。")
+        return [movie for movie in movies if isinstance(movie, dict)][:limit]
+
+    def get_external_ids(self, movie_id: int) -> dict:
+        """返回 TMDb 电影条目的外部 ID。"""
+        if not isinstance(movie_id, int) or isinstance(movie_id, bool):
+            return {}
+        return _request_json(
+            f"https://api.themoviedb.org/3/movie/{movie_id}/external_ids",
+            {"api_key": self.api_key},
+            "TMDb",
+            self.opener,
+        )
+
+
+def resolve_imdb_id_from_config(
+    query: str,
+    config: dict,
+    opener=None,
+) -> str | None:
+    """将明确电影片名解析为 IMDb ID；无 TMDb Key 时返回 None。"""
+    if not isinstance(query, str) or not query.strip():
+        return None
+    normalized_query = query.strip()
+    if re.fullmatch(r"tt\d{7,10}", normalized_query, re.I):
+        return normalized_query.casefold()
+
+    settings = config.get("recommendation", {}) if isinstance(config, dict) else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    tmdb_key = os.environ.get("TMDB_API_KEY") or settings.get("tmdb_api_key", "")
+    if not isinstance(tmdb_key, str) or not tmdb_key.strip():
+        return None
+
+    language = settings.get("language", "zh-CN")
+    if not isinstance(language, str) or not language.strip():
+        language = "zh-CN"
+
+    year_match = re.search(r"\s+((?:19|20)\d{2})\s*$", normalized_query)
+    year = year_match.group(1) if year_match else ""
+    title = normalized_query[:year_match.start()].strip() if year_match else normalized_query
+    client = TMDbClient(tmdb_key, opener=opener)
+    for movie in client.search_movies(title, language=language, year=year):
+        external_ids = client.get_external_ids(movie.get("id"))
+        imdb_id = external_ids.get("imdb_id")
+        if isinstance(imdb_id, str) and re.fullmatch(r"tt\d{7,10}", imdb_id, re.I):
+            return imdb_id.casefold()
+    return None
 
 
 class OMDbClient:

@@ -1,6 +1,6 @@
 # 🎬 Cinema Manager - Hermes 技能
 
-一个轻量级 [Hermes Agent](https://github.com/nousresearch/hermes-agent) 技能：既可以搜索明确片名，也可以按电影类型和 IMDb 评分推荐影片，并返回 **一个最高质量的百度网盘、迅雷或磁力链接**。
+一个轻量级技能：既可以搜索明确片名，也可以按电影类型和 IMDb 评分推荐影片，并返回 **一个最高质量的百度网盘、迅雷或磁力链接**。
 
 项目不会登录、转存或修改任何网盘内容。
 
@@ -10,20 +10,42 @@
 - 🎲 使用 TMDb 发现指定类型的电影
 - ⭐ 使用 OMDb 校验 IMDb 评分和投票数
 - 🎯 支持百度网盘、迅雷链接和 torrent 磁力链接
+- 🌐 匿名查询 Torrentio，并根据电影 IMDb ID 构造合法 BTIH magnet
 - 📊 按标题质量评分（分辨率、片源等优先级）
 - 🔗 按分数依次解析，最高分链接失败时自动回退
 - 📤 `search` 只输出最终链接，`recommend` 输出电影与链接 JSON
 
-## 快速开始
+## 作为 Agent Skill 安装
+
+仓库内的 `skills/cinema-manager` 是自包含 Skill。项目级安装：
+
+```bash
+npx skills add https://github.com/klaus-zzz/cinema.git --full-depth --skill cinema-manager -y
+```
+
+全局安装：
+
+```bash
+npx skills add https://github.com/klaus-zzz/cinema.git --full-depth --skill cinema-manager -y -g
+```
+
+安装后明确片名搜索可直接使用默认配置，无需元数据 Key；配置 `TMDB_API_KEY` 后，中文片名还会解析为 IMDb ID 并查询 Torrentio。电影推荐需要同时设置 `TMDB_API_KEY` 和 `OMDB_API_KEY`。
+
+## 手动运行
 
 需要 Python 3.10 或更高版本，运行时只使用标准库。
 
 ```bash
-git clone https://github.com/klaus-zzz/cinema-manager.git ~/.hermes/skills/cinema-manager
-cd ~/.hermes/skills/cinema-manager
+git clone https://github.com/klaus-zzz/cinema.git
+cd cinema
+python3 scripts/cinema.py search "电影名"
+```
+
+如需修改默认插件或持久保存推荐 Key，可复制配置或运行设置向导：
+
+```bash
 cp config.example.json config.json
 python3 scripts/setup.py
-python3 scripts/cinema.py search "电影名"
 ```
 
 `search` 成功时只输出一行：
@@ -76,12 +98,13 @@ python3 scripts/setup.py                   # 配置插件和推荐 API Key
     "wp365": { "enabled": true },
     "glodls": { "enabled": true },
     "rargb": { "enabled": true },
-    "btbtla": { "enabled": true }
+    "btbtla": { "enabled": true },
+    "torrentio": { "enabled": true }
   }
 }
 ```
 
-只有 `recommend` 需要元数据 API Key：
+`recommend` 需要同时配置 TMDb 与 OMDb；`search` 和 `auto` 在没有元数据 Key 时仍会使用其他已启用来源。若希望中文片名搜索也查询 Torrentio，需要配置 TMDb 以解析电影 IMDb ID：
 
 - TMDb API Key：<https://www.themoviedb.org/settings/api>
 - OMDb API Key：<https://www.omdbapi.com/apikey.aspx>
@@ -94,6 +117,23 @@ export OMDB_API_KEY="你的 OMDb API Key"
 ```
 
 直接使用 `search` 或 `auto` 不需要任何元数据 API Key，也无需网盘 Cookie、账号密码或保存目录。
+
+## Torrentio 配置
+
+默认配置匿名调用 `https://torrentio.strem.fun`，只接受带合法 40 位十六进制 `infoHash` 的电影 torrent，并忽略 debrid 直链。可在 <https://torrentio.strem.fun/configure> 选择内容提供方、画质和排序后，将生成的 `manifest.json` 或 `stremio://` 地址写入私有 `config.json`：
+
+```json
+{
+  "plugins": {
+    "torrentio": {
+      "enabled": true,
+      "addon_url": "https://torrentio.strem.fun/你的匿名配置/manifest.json"
+    }
+  }
+}
+```
+
+不要在仓库配置、日志或分享的 URL 中加入 Real-Debrid、AllDebrid 等服务的 API Key。插件不会输出自定义 Addon URL 或上游异常内容。
 
 ## 本地授权链接目录
 
@@ -126,11 +166,12 @@ cp catalog.example.json catalog.json
 
 明确片名搜索：
 
-1. 搜索全部已启用插件。
-2. 优先支持百度、迅雷和 torrent（磁力）链接。
-3. 按标题对结果进行质量评分（分辨率优先：8K > 4K > 1080p）。
-4. 从最高分到最低分依次解析链接。
-5. 返回第一个成功解析的链接并停止。
+1. 若配置了 TMDb，将电影片名解析为 IMDb ID，供 Torrentio 查询；失败时不影响其他来源。
+2. 搜索全部已启用插件。
+3. 优先支持百度、迅雷和 torrent（磁力）链接。
+4. 按标题对结果进行质量评分（分辨率优先：8K > 4K > 1080p）。
+5. 从最高分到最低分依次解析链接。
+6. 返回第一个成功解析的链接并停止。
 
 电影推荐：
 
@@ -166,6 +207,6 @@ class Plugin(ResourcePlugin):
 uv run --no-project python -m unittest discover -s tests -v
 ```
 
-## 许可
+## 使用边界
 
-允许爬取非官方、未授权的下载站
+仅用于搜索和访问你有权使用、索引或分享的内容。请遵守内容来源、网盘服务和所在地区的法律及服务条款；不要使用本项目绕过访问控制或传播未获授权的内容。
