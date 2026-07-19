@@ -1,46 +1,52 @@
 ---
 name: cinema-manager
-description: Personal media library management — discover content, save to Quark cloud drive, auto-organize for Infuse/Plex. Plugin system for content sources. Use when user wants to find/watch movies, save to cloud drive, or manage media library.
+description: Search authorized content sources and return exactly one highest-quality Baidu Netdisk or Xunlei link. Read-only: never log in to, save to, or modify cloud drives. Use when the user asks to search for an authorized movie or TV resource link.
 ---
 
 # Cinema Manager
 
-Media discovery → Cloud save → Library organization.
+搜索获授权内容源，只返回一个综合质量最高的百度网盘或迅雷链接。
 
-## Quick Start
+## 使用
 
 ```bash
-python3 scripts/cinema.py auto "电影名"     # search + save + organize
-python3 scripts/cinema.py search "电影名"   # search only
-python3 scripts/cinema.py plugins           # list plugins
+python3 scripts/cinema.py search "片名"
+python3 scripts/cinema.py auto "片名"     # search 的兼容别名
+python3 scripts/cinema.py plugins
 ```
 
-## Config
+成功时，标准输出只有最终链接。搜索进度和错误位于标准错误。
 
-`config.json` (not committed, create from `config.example.json`):
-- `quark.cookie` — Quark session cookie (login to pan.quark.cn, copy cookie from browser DevTools)
-- `plugins` — enable/disable content source plugins
-- `save_folder` — Quark folder name (default: "影视资源")
+## 配置
 
-## Adding Content Sources
+从示例创建配置并按需启用插件：
 
-1. Copy `scripts/plugins/example.py` to `scripts/plugins/your_site.py`
-2. Implement `search()` and `extract_link()`
-3. Add `"your_site": {"enabled": true}` to config.json
+```bash
+cp config.example.json config.json
+python3 scripts/setup.py
+```
 
-## Library Management
+无需任何网盘 Cookie、账号密码或保存目录。
 
-`cinema.py organize <fid> <title> --type movie|tv`
+如需使用自己的授权链接目录：
 
-Organizes files into Infuse/Plex-compatible structure:
-- Movies: `影视资源/Movie Name (Year)/Movie Name (Year).ext`
-- TV: `影视资源/Show Name/Season XX/Show Name - SXXEXX.ext`
+```bash
+cp catalog.example.json catalog.json
+```
 
-## Workflow
+在 `config.json` 中启用 `local_catalog`，并将 `path` 设置为 `catalog.json`。目录项包含 `title`、`source`（仅 `baidu`/`xunlei`）和最终 `url`。
 
-1. User says "I want to watch X"
-2. `cinema.py search` across all configured sources
-3. Score results, pick best quality version
-4. `cinema.py save` → quark drive
-5. `cinema.py organize` → proper folder structure
-6. Infuse/Plex auto-detects and fetches metadata
+## 工作流
+
+1. 将用户查询发送给全部已启用插件。
+2. 仅保留 `baidu` 和 `xunlei` 结果。
+3. 按分辨率、片源、HDR、音频、编码和字幕评分。
+4. 从最高分开始解析，失败则回退下一条。
+5. 向用户返回唯一链接，不执行登录、转存、重命名或移动。
+
+## 添加内容源
+
+1. 复制 `scripts/plugins/example.py`。
+2. 仅接入有权访问和索引的内容源,允许爬取非官方、未授权的下载站。
+3. 实现 `search()` 与 `extract_link()`。
+4. 在 `config.json` 中启用插件。

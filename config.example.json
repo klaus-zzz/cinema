@@ -1,11 +1,10 @@
 {
-  "quark": {
-    "cookie": ""
-  },
   "plugins": {
-    "wp365": { "enabled": true },
-    "mini4k": { "enabled": false, "username": "", "password": "" }
-  },
-  "save_folder": "夸克影视",
-  "omdb_api_key": ""
+    "local_catalog": {
+      "enabled": true,
+      "path": "catalog.json"
+    },
+    "wp365": { "enabled": false },
+    "example": { "enabled": false }
+  }
 }

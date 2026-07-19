@@ -1,256 +1,305 @@
 #!/usr/bin/env python3
-"""
-Cinema Manager - Search resource sites and save to Quark cloud drive.
+"""Cinema Manager - 搜索并输出最高质量的百度网盘或迅雷链接。
 
 Usage:
-    cinema.py search <query>           Search all enabled plugins
-    cinema.py save <quark_url>         Save a quark share link
-    cinema.py auto <query>             Search + auto-save best version
-    cinema.py organize <fid> <title>   Organize saved file into library
-    cinema.py plugins                  List available plugins
+    cinema.py search <query>    搜索并输出一个最高质量链接
+    cinema.py auto <query>      search 的兼容别名
+    cinema.py plugins           列出已启用插件
 """
 
-import json
-import os
-import sys
+import base64
+import binascii
 import importlib
+import json
+import re
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
+from urllib.parse import unquote_to_bytes, urlparse
 
 SCRIPT_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from plugins import ResourcePlugin, ResourceResult
-from quark import QuarkClient
-from library import LibraryManager
 
 CONFIG_PATHS = [
     SCRIPT_DIR.parent / "config.json",
     Path.home() / ".cinema-manager" / "config.json",
 ]
+SUPPORTED_SOURCES = {"baidu", "xunlei"}
+SUPPORTED_HOSTS = {
+    "baidu": {"pan.baidu.com"},
+    "xunlei": {"pan.xunlei.com"},
+}
 
 
 def load_config() -> dict:
-    for p in CONFIG_PATHS:
-        if p.exists():
-            with open(p) as f:
-                return json.load(f)
+    for path in CONFIG_PATHS:
+        if path.exists():
+            with open(path) as file:
+                return json.load(file)
     return {}
 
 
-def load_plugins(config: dict) -> list:
+def load_plugins(config: dict) -> list[ResourcePlugin]:
     plugins = []
     plugin_configs = config.get("plugins", {})
     plugin_dir = SCRIPT_DIR / "plugins"
 
-    for f in sorted(plugin_dir.glob("*.py")):
-        if f.name.startswith("_") or f.name == "base.py":
+    for file in sorted(plugin_dir.glob("*.py")):
+        if file.name.startswith("_") or file.name == "base.py":
             continue
-        module_name = f.stem
-        plugin_conf = plugin_configs.get(module_name, {})
-        if not plugin_conf.get("enabled", True):
+        module_name = file.stem
+        plugin_config = plugin_configs.get(module_name, {})
+        if not plugin_config.get("enabled", False):
             continue
         try:
-            mod = importlib.import_module(f"plugins.{module_name}")
-            if hasattr(mod, "Plugin"):
-                plugins.append(mod.Plugin(config=plugin_conf))
-        except Exception as e:
-            print(f"⚠️  Failed to load plugin {module_name}: {e}", file=sys.stderr)
+            # 插件导入和初始化输出统一转到 stderr，避免污染链接输出。
+            with redirect_stdout(sys.stderr):
+                module = importlib.import_module(f"plugins.{module_name}")
+                if hasattr(module, "Plugin"):
+                    plugins.append(module.Plugin(config=plugin_config))
+        except Exception as error:
+            print(f"⚠️  加载插件 {module_name} 失败：{error}", file=sys.stderr)
 
     return plugins
 
 
-def get_quark_client(config: dict) -> QuarkClient:
-    quark_conf = config.get("quark", {})
-    client = QuarkClient(
-        cookie=quark_conf.get("cookie", ""),
-    )
-    if not client.cookie:
-        client.login()
-    return client
+# ── 质量评分 ──
+
+SCORE_PATTERN_GROUPS = [
+    [
+        (r"(?<![a-z0-9])(?:4320p|8k)(?![a-z0-9])", 120),
+        (r"(?<![a-z0-9])(?:2160p|4k|uhd)(?![a-z0-9])", 100),
+        (r"(?<![a-z0-9])1080p(?![a-z0-9])", 50),
+        (r"(?<![a-z0-9])1080i(?![a-z0-9])", 45),
+        (r"(?<![a-z0-9])720p(?![a-z0-9])", 20),
+        (r"(?<![a-z0-9])480p(?![a-z0-9])", 5),
+    ],
+    [
+        (r"(?<![a-z0-9])blu[ ._-]?ray(?![a-z0-9])", 90),
+        (r"(?<![a-z0-9])remux(?![a-z0-9])", 85),
+        (r"(?<![a-z0-9])bd[ ._-]?rip(?![a-z0-9])", 80),
+        (r"(?<![a-z0-9])web[ ._-]?dl(?![a-z0-9])", 70),
+        (r"(?<![a-z0-9])web[ ._-]?rip(?![a-z0-9])", 65),
+        (r"(?<![a-z0-9])hdtv(?![a-z0-9])", 40),
+        (r"(?<![a-z0-9])cam(?![a-z0-9])", 5),
+    ],
+    [
+        (r"(?<![a-z0-9])dolby[ ._-]?vision(?![a-z0-9])", 30),
+        (r"(?<![a-z0-9])dv(?![a-z0-9])", 30),
+        (r"(?<![a-z0-9])hdr10\+(?![a-z0-9])", 25),
+        (r"(?<![a-z0-9])hdr10(?![a-z0-9])", 20),
+        (r"(?<![a-z0-9])hdr(?![a-z0-9])", 15),
+    ],
+    [
+        (r"(?<![a-z0-9])atmos(?![a-z0-9])", 15),
+        (r"(?<![a-z0-9])truehd(?![a-z0-9])", 12),
+        (r"(?<![a-z0-9])dts[ ._-]?hd(?![a-z0-9])", 10),
+        (r"(?<![a-z0-9])dts(?![a-z0-9])", 8),
+        (r"(?<![a-z0-9])e[ ._-]?ac3(?![a-z0-9])", 7),
+        (r"(?<![a-z0-9])ddp(?![a-z0-9])", 7),
+        (r"(?<![a-z0-9])ac3(?![a-z0-9])", 3),
+        (r"(?<![a-z0-9])aac(?![a-z0-9])", 2),
+    ],
+    [
+        (r"(?<![a-z0-9])(?:h[ ._-]?265|hevc|x265)(?![a-z0-9])", 10),
+        (r"(?<![a-z0-9])(?:h[ ._-]?264|x264)(?![a-z0-9])", 5),
+    ],
+]
+SUBTITLE_PATTERNS = [
+    r"字幕",
+    r"subtitle",
+    r"(?<![a-z])chs(?![a-z])",
+    r"(?<![a-z])cht(?![a-z])",
+    r"中英",
+    r"中字",
+    r"双语",
+]
 
 
-# ── Quality Scoring ──
-
-QUALITY_SCORES = {"2160p": 100, "4k": 100, "uhd": 100, "1080p": 50, "1080i": 45, "720p": 20, "480p": 5}
-SOURCE_SCORES = {"bluray": 90, "remux": 85, "bdrip": 80, "web-dl": 70, "webdl": 70, "webrip": 65, "hdtv": 40, "cam": 5}
-HDR_SCORES = {"dolby.vision": 30, "dv": 30, "hdr10+": 25, "hdr10": 20, "hdr": 15}
-AUDIO_SCORES = {"atmos": 15, "truehd": 12, "dts-hd": 10, "dts": 8, "eac3": 7, "ddp": 7, "ac3": 3, "aac": 2}
-CODEC_SCORES = {"h265": 10, "hevc": 10, "x265": 10, "h264": 5, "x264": 5}
-SUB_KW = ["字幕", "subtitle", "chs", "cht", "中英", "中字", "双语"]
-
-
-def score_resource(res: ResourceResult) -> int:
-    t = res.title.lower()
-    s = 0
-    for table in [QUALITY_SCORES, SOURCE_SCORES, HDR_SCORES, AUDIO_SCORES, CODEC_SCORES]:
-        for k, v in table.items():
-            if k in t:
-                s += v
+def _score_title(title: str) -> int:
+    score = 0
+    normalized_title = title.lower()
+    for pattern_group in SCORE_PATTERN_GROUPS:
+        for pattern, value in pattern_group:
+            if re.search(pattern, normalized_title):
+                score += value
                 break
-    if any(kw in t for kw in SUB_KW):
-        s += 5
-    if res.source == "quark":
-        s += 15
-    return s
+    if any(re.search(pattern, normalized_title) for pattern in SUBTITLE_PATTERNS):
+        score += 5
+    return score
 
 
-# ── Commands ──
+def score_resource(resource: ResourceResult) -> int:
+    title = resource.title
+    if type(title) is not str:
+        raise TypeError("resource.title 必须是字符串")
+    return _score_title(title)
 
-def cmd_search(query: str, config: dict):
-    plugins = load_plugins(config)
-    if not plugins:
-        print("❌ No plugins enabled. Edit config.json.")
-        return []
 
-    all_results = []
-    for plugin in plugins:
-        print(f"🔍 Searching {plugin.display_name}...", file=sys.stderr)
+def _is_safe_single_url_text(value: object) -> bool:
+    """拒绝非纯字符串、多URL、空白、控制字符及非法百分号转义。"""
+    if type(value) is not str or not value or value != value.strip():
+        return False
+    try:
+        value.encode("ascii")
+        if "\\" in value or value.count("://") != 1:
+            return False
+        if re.search(r"%(?![0-9a-fA-F]{2})", value):
+            return False
+        if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value):
+            return False
+        decoded_bytes = unquote_to_bytes(value)
+        return not any(byte <= 32 or byte == 127 for byte in decoded_bytes)
+    except (ValueError, UnicodeError):
+        return False
+
+
+def is_supported_download_link(source: str, link: object) -> bool:
+    """验证最终链接属于声明的平台、格式完整且只能占一行。"""
+    if type(source) is not str or not _is_safe_single_url_text(link):
+        return False
+
+    try:
+        parsed = urlparse(link)
+        scheme = parsed.scheme.lower()
+
+        if source == "xunlei" and scheme == "thunder":
+            if parsed.query or parsed.fragment:
+                return False
+            payload = f"{parsed.netloc}{parsed.path}".lstrip("/")
+            if not payload or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", payload):
+                return False
+            decoded = base64.b64decode(payload, validate=True)
+            if len(decoded) <= 4 or not decoded.startswith(b"AA") or not decoded.endswith(b"ZZ"):
+                return False
+            inner_url = decoded[2:-2].decode("ascii")
+            if not _is_safe_single_url_text(inner_url):
+                return False
+            inner = urlparse(inner_url)
+            if inner.scheme.lower() not in {"http", "https"}:
+                return False
+            if not inner.hostname or inner.username is not None or inner.password is not None:
+                return False
+            inner.port  # 访问属性以校验端口格式和范围。
+            return True
+
+        if scheme != "https" or parsed.username is not None or parsed.password is not None:
+            return False
+        hostname = (parsed.hostname or "").lower()
+        if parsed.port is not None:
+            return False
+        return hostname in SUPPORTED_HOSTS.get(source, set()) and parsed.path not in {"", "/"}
+    except (ValueError, UnicodeError, binascii.Error):
+        return False
+
+
+def find_best_download(
+    query: str,
+    config: dict,
+    plugins: list[ResourcePlugin] | None = None,
+) -> dict | None:
+    """返回最高分且能成功解析的百度网盘或迅雷链接。"""
+    active_plugins = load_plugins(config) if plugins is None else plugins
+    candidates = []
+
+    try:
+        # 插件列表本身也可能是惰性迭代器，因此整个收集阶段都隔离 stdout。
+        with redirect_stdout(sys.stderr):
+            for plugin in active_plugins:
+                try:
+                    plugin_name = plugin.name
+                    display_name = plugin.display_name
+                    if type(plugin_name) is not str or type(display_name) is not str:
+                        raise TypeError("插件名称必须是字符串")
+                except Exception as error:
+                    print(f"⚠️  读取插件元数据失败：{error}", file=sys.stderr)
+                    continue
+
+                print(f"🔍 正在搜索 {display_name}...", file=sys.stderr)
+                try:
+                    results = plugin.search(query)
+                    for resource in results:
+                        try:
+                            source_value = resource.source
+                            title = resource.title
+                            if type(source_value) is not str or type(title) is not str:
+                                raise TypeError("候选 source/title 必须是字符串")
+                            source = source_value.lower()
+                            if source not in SUPPORTED_SOURCES:
+                                continue
+                            score = _score_title(title)
+                            candidates.append(
+                                (score, title, source, plugin_name, resource, plugin)
+                            )
+                        except Exception as error:
+                            print(f"⚠️  {plugin_name} 返回了畸形候选：{error}", file=sys.stderr)
+                except Exception as error:
+                    print(f"⚠️  {plugin_name} 搜索失败：{error}", file=sys.stderr)
+    except Exception as error:
+        print(f"⚠️  插件列表迭代失败：{error}", file=sys.stderr)
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    for score, title, source, plugin_name, resource, plugin in candidates:
         try:
-            results = plugin.search(query)
-            for r in results:
-                r.site = plugin.name
-                r.extra["score"] = score_resource(r)
-            all_results.extend(results)
-        except Exception as e:
-            print(f"⚠️  {plugin.name} error: {e}", file=sys.stderr)
+            with redirect_stdout(sys.stderr):
+                link = plugin.extract_link(resource)
+                valid_link = is_supported_download_link(source, link)
+        except Exception as error:
+            print(f"⚠️  {plugin_name} 链接解析失败：{error}", file=sys.stderr)
+            continue
+        if not valid_link:
+            print(f"⚠️  {plugin_name} 返回了无效或平台不匹配的链接。", file=sys.stderr)
+            continue
+        return {
+            "title": title,
+            "source": source,
+            "site": plugin_name,
+            "score": score,
+            "url": link,
+        }
 
-    all_results.sort(key=lambda r: r.extra.get("score", 0), reverse=True)
-
-    print(json.dumps([
-        {"title": r.title, "source": r.source, "site": r.site,
-         "score": r.extra.get("score", 0), "url": r.url[:80]}
-        for r in all_results[:20]
-    ], indent=2, ensure_ascii=False))
-    return all_results
+    return None
 
 
-def cmd_save(share_url: str, config: dict, folder: str = ""):
-    client = get_quark_client(config)
-    print(f"☁️  Saving to Quark: {share_url}", file=sys.stderr)
-    result = client.save_share(share_url, folder_name=folder or config.get("save_folder", ""))
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+# ── 命令 ──
+
+def cmd_search(
+    query: str,
+    config: dict,
+    plugins: list[ResourcePlugin] | None = None,
+) -> dict | None:
+    result = find_best_download(query, config, plugins=plugins)
+    if not result:
+        print("❌ 未找到可用的百度网盘或迅雷链接。", file=sys.stderr)
+        return None
+
+    # 标准输出仅保留最终链接，便于 Agent 和脚本直接消费。
+    print(result["url"])
     return result
 
 
-def cmd_auto(query: str, config: dict):
-    plugins = load_plugins(config)
-    if not plugins:
-        print("❌ No plugins enabled.")
-        return
-
-    # Search
-    all_results = []
-    for plugin in plugins:
-        print(f"🔍 Searching {plugin.display_name}...", file=sys.stderr)
-        try:
-            results = plugin.search(query)
-            for r in results:
-                r.site = plugin.name
-                r.extra["score"] = score_resource(r)
-            all_results.extend(results)
-        except Exception as e:
-            print(f"⚠️  {plugin.name} error: {e}", file=sys.stderr)
-
-    if not all_results:
-        print("❌ No results found.")
-        return
-
-    all_results.sort(key=lambda r: r.extra.get("score", 0), reverse=True)
-    quark_results = [r for r in all_results if r.source == "quark"]
-
-    if not quark_results:
-        print("❌ No Quark resources found.")
-        for r in all_results[:5]:
-            print(f"  [{r.source}] {r.title}")
-        return
-
-    best = quark_results[0]
-    print(f"\n🏆 Best: {best.title}", file=sys.stderr)
-    print(f"   Score: {best.extra.get('score', 0)}", file=sys.stderr)
-
-    plugin = next((p for p in plugins if p.name == best.site), None)
-    if not plugin:
-        print("❌ Plugin not found")
-        return
-
-    print(f"🔗 Extracting link...", file=sys.stderr)
-    share_url = plugin.extract_link(best)
-    if not share_url:
-        print("❌ Failed to extract link")
-        return
-
-    print(f"   URL: {share_url}", file=sys.stderr)
-
-    # Save
-    client = get_quark_client(config)
-    folder = config.get("save_folder", "影视资源")
-    print(f"☁️  Saving to Quark/{folder}...", file=sys.stderr)
-    result = client.save_share(share_url, folder_name=folder)
-
-    status = result.get("status", 0)
-    if status == 200:
-        # Organize into library
-        task_data = result.get("task_result", {}).get("data", {})
-        save_as = task_data.get("save_as", {})
-        saved_fids = save_as.get("save_as_top_fids", [])
-
-        if saved_fids:
-            from library import extract_movie_info
-            info = extract_movie_info(best.title)
-            lib = LibraryManager(client, library_root=folder,
-                                 omdb_key=config.get("omdb_api_key", ""),
-                                 genre_cache_file=os.path.join(os.path.dirname(__file__), "genre_cache.json"))
-
-            # Build mini4k URL for genre scraping if applicable
-            mini4k_url = ""
-            if best.site == "mini4k" and best.url.startswith("/"):
-                mini4k_url = f"https://www.mini4k.net{best.url}"
-
-            for fid in saved_fids:
-                org_result = lib.organize_movie(fid, best.title, info.get("year", ""), mini4k_url)
-                if org_result.get("status") == "ok":
-                    print(f"📁 Organized: {org_result['path']}", file=sys.stderr)
-                else:
-                    print(f"⚠️  Organize failed: {org_result.get('error')}", file=sys.stderr)
-
-        print(f"✅ Done!", file=sys.stderr)
-    else:
-        print(f"❌ Failed: {result.get('message', 'unknown')}", file=sys.stderr)
-
-    print(json.dumps({"movie": best.title, "share_url": share_url, "result": result},
-                     indent=2, ensure_ascii=False))
-
-
-def cmd_organize(fid: str, title: str, config: dict, content_type: str = "movie",
-                 season: int = 1, episode: int = 0):
-    client = get_quark_client(config)
-    lib = LibraryManager(client, library_root=config.get("save_folder", "影视资源"),
-                         omdb_key=config.get("omdb_api_key", ""),
-                         genre_cache_file=os.path.join(os.path.dirname(__file__), "genre_cache.json"))
-
-    if content_type == "tv":
-        result = lib.organize_tv_show(fid, title, season=season, episode=episode)
-    else:
-        result = lib.organize_movie(fid, title)
-
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    return result
+def cmd_auto(
+    query: str,
+    config: dict,
+    plugins: list[ResourcePlugin] | None = None,
+) -> dict | None:
+    """兼容旧命令；不再执行任何网盘转存或文件操作。"""
+    return cmd_search(query, config, plugins=plugins)
 
 
 def cmd_plugins(config: dict):
     plugins = load_plugins(config)
     if not plugins:
-        print("No plugins found.")
-        print("\nTo add a resource site, create a plugin file:")
-        print("  cp scripts/plugins/example.py scripts/plugins/your_site.py")
-        print("  # Edit your_site.py, implement search() and extract_link()")
-        print('  # Add to config.json: "your_site": {"enabled": true}')
+        print("没有已启用的插件，请运行 scripts/setup.py 或编辑 config.json。")
         return
 
-    print("Available plugins:")
-    for p in plugins:
-        auth = "🔑" if p.requires_auth else "🆓"
-        print(f"  {auth} {p.display_name} ({p.name}) - {p.url}")
+    print("已启用插件：")
+    for plugin in plugins:
+        auth = "🔑" if plugin.requires_auth else "🆓"
+        print(f"  {auth} {plugin.display_name} ({plugin.name}) - {plugin.url}")
 
 
 def main():
@@ -259,50 +308,20 @@ def main():
         sys.exit(1)
 
     config = load_config()
-    cmd = sys.argv[1]
+    command = sys.argv[1]
 
-    if cmd == "search":
+    if command in {"search", "auto"}:
         query = " ".join(sys.argv[2:])
         if not query:
-            print("Usage: cinema.py search <query>"); sys.exit(1)
-        cmd_search(query, config)
-
-    elif cmd == "save":
-        if len(sys.argv) < 3:
-            print("Usage: cinema.py save <quark_share_url>"); sys.exit(1)
-        cmd_save(sys.argv[2], config)
-
-    elif cmd == "auto":
-        query = " ".join(sys.argv[2:])
-        if not query:
-            print("Usage: cinema.py auto <query>"); sys.exit(1)
-        cmd_auto(query, config)
-
-    elif cmd == "organize":
-        if len(sys.argv) < 4:
-            print("Usage: cinema.py organize <file_id> <title> [--type movie|tv] [--season N] [--episode N]")
+            print(f"Usage: cinema.py {command} <query>", file=sys.stderr)
             sys.exit(1)
-        fid = sys.argv[2]
-        title = sys.argv[3]
-        content_type = "movie"
-        season, episode = 1, 0
-        i = 4
-        while i < len(sys.argv):
-            if sys.argv[i] == "--type" and i + 1 < len(sys.argv):
-                content_type = sys.argv[i + 1]; i += 2
-            elif sys.argv[i] == "--season" and i + 1 < len(sys.argv):
-                season = int(sys.argv[i + 1]); i += 2
-            elif sys.argv[i] == "--episode" and i + 1 < len(sys.argv):
-                episode = int(sys.argv[i + 1]); i += 2
-            else:
-                i += 1
-        cmd_organize(fid, title, config, content_type, season, episode)
-
-    elif cmd == "plugins":
+        handler = cmd_auto if command == "auto" else cmd_search
+        if handler(query, config) is None:
+            sys.exit(2)
+    elif command == "plugins":
         cmd_plugins(config)
-
     else:
-        print(f"Unknown command: {cmd}\n{__doc__}")
+        print(f"未知命令：{command}\n{__doc__}", file=sys.stderr)
         sys.exit(1)
 
 

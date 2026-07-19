@@ -1,7 +1,4 @@
-"""
-Base plugin interface for resource sites.
-All resource site plugins must inherit from ResourcePlugin.
-"""
+"""内容源插件基础接口。"""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -10,48 +7,48 @@ from typing import Optional
 
 @dataclass
 class ResourceResult:
-    """A single resource search result."""
+    """一条内容源搜索结果。"""
+
     title: str
-    source: str                    # "quark", "baidu", "magnet"
-    url: str                       # share URL or encrypted URL
-    quality: str = ""              # "4K", "1080p", etc.
-    size: str = ""                 # "25.0GB"
-    site: str = ""                 # plugin name
-    extra: dict = field(default_factory=dict)  # plugin-specific data
+    source: str                    # "baidu" 或 "xunlei"
+    url: str                       # 直链或待解析令牌
+    quality: str = ""              # "4K"、"1080p" 等
+    size: str = ""
+    site: str = ""
+    extra: dict = field(default_factory=dict)
 
     @property
-    def is_quark(self) -> bool:
-        return self.source == "quark"
+    def is_supported(self) -> bool:
+        return self.source in ("baidu", "xunlei")
 
     @property
     def is_cloud(self) -> bool:
-        return self.source in ("quark", "baidu", "xunlei")
+        return self.is_supported
 
 
 class ResourcePlugin(ABC):
-    """Base class for resource site plugins."""
+    """内容源插件基类。"""
 
-    name: str = ""                 # unique identifier
-    display_name: str = ""         # human-readable name
-    requires_auth: bool = False    # whether login is needed
-    url: str = ""                  # site URL
+    name: str = ""
+    display_name: str = ""
+    requires_auth: bool = False
+    url: str = ""
 
     def __init__(self, config: dict = None):
         self.config = config or {}
 
     @abstractmethod
     def search(self, query: str, page: int = 1) -> list[ResourceResult]:
-        """Search for resources. Returns list of ResourceResult."""
+        """搜索并返回结果列表。"""
         ...
 
     @abstractmethod
     def extract_link(self, resource: ResourceResult) -> Optional[str]:
-        """Extract the actual share URL from a resource.
-        Returns quark pan share URL or None."""
+        """返回百度网盘或迅雷的最终链接；无法解析时返回 None。"""
         ...
 
     def login(self) -> bool:
-        """Login if required. Returns True on success."""
+        """插件需要认证时可自行实现。"""
         return True
 
     def __repr__(self):

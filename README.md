@@ -1,144 +1,136 @@
-# 🎬 Cinema Manager - Hermes Skill
+# 🎬 Cinema Manager - Hermes 技能
 
-A [Hermes Agent](https://github.com/nousresearch/hermes-agent) skill for personal media library management — discover content, save to Quark cloud drive, and auto-organize with genre classification.
+一个轻量级 [Hermes Agent](https://github.com/nousresearch/hermes-agent) 技能：搜索已配置的内容源，并且只返回 **一个综合质量最高的百度网盘或迅雷链接**。
 
-## Features
+项目不会登录、转存或修改任何网盘内容。
 
-- 🔍 **Multi-source search** — plugin system, add any content source
-- 📊 **Quality scoring** — auto-ranks by resolution, source, HDR, audio, codec, subtitles
-- ☁️ **Quark save** — one-click save to your Quark cloud drive
-- 🎭 **Genre auto-classification** — OMDB API or content source scraping, with local cache
-- 📁 **Library management** — auto-organize files for Infuse/Plex/Jellyfin
+## 功能
 
-## Quick Start
+- 🔍 基于插件搜索内容源
+- 🎯 只接受 `baidu` 和 `xunlei` 结果
+- 📊 按分辨率、片源、HDR、音频、编码和字幕综合评分
+- 🔗 按分数依次解析，最高分链接失败时自动回退
+- 📤 标准输出只包含最终链接，诊断信息写入标准错误
 
-```bash
-git clone https://github.com/249695811/cinema-manager.git ~/.hermes/skills/cinema-manager
-pip install httpx
-python3 ~/.hermes/skills/cinema-manager/scripts/setup.py
-```
+## 快速开始
 
-Setup wizard walks you through:
-1. **夸克网盘登录** — 账号密码（推荐）或 Cookie
-2. **内容源选择** — 自动检测已安装插件，逐个启用/禁用
-3. **自动分类** — OMDB API（推荐）/ 内容源抓取 / 关闭
-4. **保存目录** — 夸克网盘中的文件夹名
-
-## Usage
-
-### Via Hermes Agent
-
-Just tell your agent:
-- "我要看星际穿越"
-- "搜一下流浪地球2"
-- "帮我整理一下夸克网盘里的影视资源"
-
-### CLI
+需要 Python 3.10 或更高版本，运行时只使用标准库。
 
 ```bash
-python3 scripts/cinema.py search "流浪地球"        # Search
-python3 scripts/cinema.py auto "星际穿越"           # Search + save + organize
-python3 scripts/cinema.py save "https://pan.quark.cn/s/xxx"  # Save a link
-python3 scripts/cinema.py organize <fid> "电影名" --type movie  # Organize
-python3 scripts/cinema.py plugins                    # List plugins
-python3 scripts/setup.py                             # Re-run setup wizard
+git clone https://github.com/klaus-zzz/cinema-manager.git ~/.hermes/skills/cinema-manager
+cd ~/.hermes/skills/cinema-manager
+cp config.example.json config.json
+python3 scripts/setup.py
+python3 scripts/cinema.py search "电影名"
 ```
 
-## Configuration
+成功时只输出一行：
 
-Edit `config.json` (created by setup wizard):
+```text
+https://pan.baidu.com/s/example
+```
+
+## 使用方法
+
+```bash
+python3 scripts/cinema.py search "电影名"  # 返回一个最高质量链接
+python3 scripts/cinema.py auto "电影名"    # 兼容旧命令，行为与 search 相同
+python3 scripts/cinema.py plugins          # 查看已启用插件
+python3 scripts/setup.py                   # 配置插件
+```
+
+`search` 和 `auto` 都是只读检索，不会登录或操作百度网盘、迅雷。
+
+## 配置
 
 ```json
 {
-  "quark": {
-    "cookie": "your_cookie_from_browser"
-  },
   "plugins": {
-    "wp365": { "enabled": true }
-  },
-  "save_folder": "夸克影视",
-  "omdb_api_key": ""
+    "local_catalog": {
+      "enabled": true,
+      "path": "catalog.json"
+    },
+    "wp365": { "enabled": false },
+    "example": { "enabled": false }
+  }
 }
 ```
 
-### Quark Auth
+不再需要网盘 Cookie、账号密码、保存目录或元数据 API Key。
 
-Login to [pan.quark.cn](https://pan.quark.cn), open browser DevTools (F12) → Network tab → copy the `Cookie` header value from any request. Paste it into `config.json` as `quark.cookie`.
+## 本地授权链接目录
 
-Cookies expire after ~7 days. When expired, grab a fresh one from the browser.
-
-### Genre Classification
-
-| Mode | Config | Accuracy | Cost |
-|------|--------|----------|------|
-| OMDB API | `"omdb_api_key": "your_key"` | High | Free, 1000 req/day |
-| Content scrape | `"omdb_api_key": ""` | Medium | Free |
-| Disabled | (movies go to flat structure) | N/A | Free |
-
-Get a free OMDB key at [omdbapi.com/apikey.aspx](http://www.omdbapi.com/apikey.aspx) — just enter your email.
-
-Genre results cached in `scripts/genre_cache.json`.
-
-## Adding Content Sources
-
-Drop a `.py` plugin file into `scripts/plugins/`:
+复制示例并填写你有权访问、索引和分享的百度或迅雷链接：
 
 ```bash
-cp scripts/plugins/example.py scripts/plugins/your_site.py
+cp catalog.example.json catalog.json
 ```
 
-Implement two methods:
+`catalog.json` 格式：
+
+```json
+[
+  {
+    "title": "示例影片 2160p BluRay Dolby Vision H.265",
+    "source": "xunlei",
+    "url": "https://pan.xunlei.com/s/替换为你的授权链接"
+  },
+  {
+    "title": "示例影片 1080p WEB-DL",
+    "source": "baidu",
+    "url": "https://pan.baidu.com/s/替换为你的授权链接"
+  }
+]
+```
+
+实际 `catalog.json` 已被 `.gitignore` 排除，避免私人分享链接进入 Git。
+
+## 选择逻辑
+
+1. 搜索全部已启用插件。
+2. 丢弃来源不是 `baidu` 或 `xunlei` 的结果。
+3. 按下表对标题进行综合评分。
+4. 从最高分到最低分依次解析链接。
+5. 返回第一个成功解析的链接并停止。
+
+| 因素 | 最佳 | 最低识别项 |
+|---|---|---|
+| 分辨率 | 4320p/8K (+120)、2160p/4K/UHD (+100) | 480p (+5) |
+| 片源 | BluRay (+90)、REMUX (+85) | CAM (+5) |
+| HDR | Dolby Vision (+30) | HDR (+15) |
+| 音频 | Atmos (+15) | AAC (+2) |
+| 编码 | H.265/HEVC/x265 (+10) | H.264/x264 (+5) |
+| 字幕 | 包含 (+5) | 无 (0) |
+
+评分只分析搜索结果标题，不会读取真实视频流，因此无法识别标题虚标。
+
+## 添加内容源
+
+复制模板：
+
+```bash
+cp scripts/plugins/example.py scripts/plugins/your_source.py
+```
+
+实现：
 
 ```python
-from plugins import ResourcePlugin, ResourceResult
-
 class Plugin(ResourcePlugin):
-    name = "your_site"
-    display_name = "Your Site Name"
-    requires_auth = False
-    url = "https://your-site.com"
-
     def search(self, query: str, page: int = 1) -> list[ResourceResult]:
         ...
+
     def extract_link(self, resource: ResourceResult) -> str | None:
         ...
 ```
 
-Then enable in `config.json` or re-run `setup.py`. See `scripts/plugins/example.py` for a full template.
+`ResourceResult.source` 必须是 `baidu` 或 `xunlei`。然后在 `config.json` 中启用插件，或重新运行 `scripts/setup.py`。
 
-## Library Structure
+## 测试
 
-```
-夸克影视/
-├── 动作/
-│   └── 金谍行动 (2026)/
-│       └── In.the.Grey.2026.2160p.WEB-DL.mkv
-├── 剧情/
-│   └── 大濛 (2025)/
-│       └── A.Foggy.Tale.2025.1080p.NF.WEB-DL.mkv
-├── 科幻/
-│   └── 流浪地球2 (2023)/
-│       └── 流浪地球2 (2023).mkv
-└── 其他/
-    └── 未识别类型的电影 (2024)/
+```bash
+uv run --no-project python -m unittest discover -s tests -v
 ```
 
-Infuse/Plex compatible naming:
-- Movie: `Movie Name (Year).ext`
-- TV: `Show Name/Season XX/Show Name - SXXEXX.ext`
+## 许可
 
-## Quality Scoring
-
-| Factor | Best | Worst |
-|--------|------|-------|
-| Resolution | 2160p/4K (+100) | 480p (+5) |
-| Source | BluRay/REMUX (+90) | CAM (+5) |
-| HDR | Dolby Vision (+30) | None (0) |
-| Audio | Atmos/TrueHD (+15) | AAC (+2) |
-| Codec | H.265/HEVC (+10) | H.264 (+5) |
-| Subtitles | Included (+5) | None (0) |
-| Platform | Quark (+15) | Baidu (0) |
-
-## License
-
-MIT
+允许爬取非官方、未授权的下载站
