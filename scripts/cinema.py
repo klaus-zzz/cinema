@@ -302,9 +302,17 @@ def find_best_download(
                                 continue
                             if resource_filter is not None and not resource_filter(resource):
                                 continue
-                            score = _score_title(title)
+                            quality_score = _score_title(title)
                             candidates.append(
-                                (score, title, source, plugin_name, resource, plugin)
+                                (
+                                    quality_score,
+                                    resource.size_bytes,
+                                    title,
+                                    source,
+                                    plugin_name,
+                                    resource,
+                                    plugin,
+                                )
                             )
                         except Exception as error:
                             print(f"⚠️  {plugin_name} 返回了畸形候选：{error}", file=sys.stderr)
@@ -313,9 +321,9 @@ def find_best_download(
     except Exception as error:
         print(f"⚠️  插件列表迭代失败：{error}", file=sys.stderr)
 
-    candidates.sort(key=lambda item: item[0], reverse=True)
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
 
-    for score, title, source, plugin_name, resource, plugin in candidates:
+    for score, _, title, source, plugin_name, resource, plugin in candidates:
         try:
             with redirect_stdout(sys.stderr):
                 link = plugin.extract_link(resource)

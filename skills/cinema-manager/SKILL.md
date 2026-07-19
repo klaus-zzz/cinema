@@ -27,7 +27,7 @@ The command writes diagnostics to stderr and exactly one validated URL to stdout
 
 When `TMDB_API_KEY` is available, the CLI resolves a localized movie title to an IMDb ID and also queries Torrentio. Without that key, Torrentio is skipped and the other configured sources still run, so specific-title search remains keyless.
 
-The selector favors quality tags in release titles, including 8K/4K/2160p, BluRay/REMUX, Dolby Vision/HDR, Atmos/TrueHD, HEVC/H.265, and subtitles. It then tries candidates from highest score to lowest and falls back when extraction or strict URL validation fails. File size is not scored directly.
+The selector collects candidates from every enabled plugin before ranking them. It favors quality tags in release titles, including 8K/4K/2160p, BluRay/REMUX, Dolby Vision/HDR, Atmos/TrueHD, HEVC/H.265, and subtitles. Title quality remains the primary rank; among equal title-quality scores, a parsed file size ranks larger releases first. It then tries candidates from highest rank to lowest and falls back when extraction or strict URL validation fails.
 
 ## Recommend a movie
 

@@ -1,8 +1,44 @@
 """内容源插件基础接口。"""
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional
+
+
+SIZE_PATTERN = re.compile(
+    r"(?<![a-z0-9.])(?P<number>\d+(?:\.\d+)?)\s*(?P<unit>[kmgt]i?b)(?![a-z0-9])",
+    re.I,
+)
+SIZE_POWERS = {"k": 1, "m": 2, "g": 3, "t": 4}
+
+
+def extract_size(value: object) -> str:
+    """从标题或页面文本中提取并规范化片源大小。"""
+    if type(value) is not str:
+        return ""
+    match = SIZE_PATTERN.search(value)
+    if match is None:
+        return ""
+    unit = match.group("unit").casefold()
+    normalized_unit = f"{unit[0].upper()}{'iB' if 'i' in unit else 'B'}"
+    return f"{match.group('number')} {normalized_unit}"
+
+
+def parse_size_bytes(value: object) -> int:
+    """将 KB/MB/GB/TB（含二进制写法）转换为字节数用于排序。"""
+    if type(value) is not str:
+        return 0
+    match = SIZE_PATTERN.search(value)
+    if match is None:
+        return 0
+    try:
+        return int(
+            float(match.group("number"))
+            * (1024 ** SIZE_POWERS[match.group("unit")[0].casefold()])
+        )
+    except (OverflowError, ValueError):
+        return 0
 
 
 @dataclass
@@ -16,6 +52,10 @@ class ResourceResult:
     size: str = ""
     site: str = ""
     extra: dict = field(default_factory=dict)
+
+    @property
+    def size_bytes(self) -> int:
+        return parse_size_bytes(self.size) or parse_size_bytes(self.title)
 
     @property
     def is_supported(self) -> bool:

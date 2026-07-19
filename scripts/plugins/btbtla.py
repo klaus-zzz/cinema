@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-from . import ResourcePlugin, ResourceResult
+from . import ResourcePlugin, ResourceResult, extract_size
 from ._html import extract_magnet, iter_links, plain_text
 
 
@@ -83,6 +83,7 @@ class Plugin(ResourcePlugin):
                     title=resource_title,
                     source="torrent",
                     url=download_url,
+                    size=extract_size(plain_text(body)),
                     site=self.name,
                 ))
                 if len(results) >= 5:

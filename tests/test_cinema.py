@@ -137,6 +137,71 @@ class BestDownloadTests(unittest.TestCase):
 
         self.assertGreater(score_resource(four_k), score_resource(full_hd))
 
+    def test_所有插件聚合后同画质优先选择更大片源(self):
+        events = []
+
+        class RecordingPlugin(FakePlugin):
+            def __init__(self, name, size, link):
+                super().__init__([
+                    ResourceResult(
+                        "电影 1080p BluRay H.265",
+                        "baidu",
+                        link,
+                        size=size,
+                    )
+                ])
+                self.name = name
+                self.display_name = name
+
+            def search(self, query, page=1):
+                events.append(f"search:{self.name}")
+                return super().search(query, page)
+
+            def extract_link(self, resource):
+                events.append(f"extract:{self.name}")
+                return super().extract_link(resource)
+
+        small = RecordingPlugin(
+            "small",
+            "1900 MB",
+            "https://pan.baidu.com/s/small",
+        )
+        large = RecordingPlugin(
+            "large",
+            "19.07 GB",
+            "https://pan.baidu.com/s/large",
+        )
+
+        result = find_best_download("电影", {}, plugins=[small, large])
+
+        self.assertEqual(["search:small", "search:large"], events[:2])
+        self.assertEqual("large", result["site"])
+        self.assertEqual("https://pan.baidu.com/s/large", result["url"])
+        self.assertEqual("extract:large", events[2])
+
+    def test_标题质量优先级高于片源大小(self):
+        plugin = FakePlugin([
+            ResourceResult(
+                "电影 1080p BluRay H.265",
+                "baidu",
+                "large-1080p",
+                size="80 GB",
+            ),
+            ResourceResult(
+                "电影 2160p BluRay H.265",
+                "xunlei",
+                "small-4k",
+                size="8 GB",
+            ),
+        ], {
+            "large-1080p": "https://pan.baidu.com/s/large-1080p",
+            "small-4k": "https://pan.xunlei.com/s/small-4k",
+        })
+
+        result = find_best_download("电影", {}, plugins=[plugin])
+
+        self.assertEqual("https://pan.xunlei.com/s/small-4k", result["url"])
+
     def test_评分正确识别杜比视界和H265且不误判Adventure(self):
         base = ResourceResult("电影 2160p", "baidu", "base")
         adventure = ResourceResult("Adventure 电影 2160p", "baidu", "adventure")

@@ -71,6 +71,7 @@ class TorrentPluginTests(unittest.TestCase):
             self.assertEqual(1, len(results))
             self.assertEqual("流浪地球.2019.CHN.BluRay.2160p.DoVi.HDR.x265", results[0].title)
             self.assertEqual("torrent", results[0].source)
+            self.assertEqual("19.07 GB", results[0].size)
             self.assertEqual(download_url, results[0].url)
             self.assertEqual(magnet, plugin.extract_link(results[0]))
 
