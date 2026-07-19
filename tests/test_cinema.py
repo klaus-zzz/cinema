@@ -317,6 +317,53 @@ class BestDownloadTests(unittest.TestCase):
         self.assertTrue(is_supported_download_link("baidu", "https://pan.baidu.com/s/valid?pwd=1234"))
         self.assertTrue(is_supported_download_link("xunlei", "https://pan.xunlei.com/s/valid"))
 
+    def test_torrent候选可返回合法magnet链接(self):
+        magnet = (
+            "magnet:?xt=urn:btih:3E979C3E183261623F9F390B8355CA109DCF0825"
+            "&dn=Inception%202010%202160p.torrent"
+            "&tr=udp%3A%2F%2Ftracker.example%3A6969%2Fannounce"
+        )
+        plugin = FakePlugin(
+            [ResourceResult("Inception 2010 2160p BluRay DV HDR", "torrent", "token")],
+            {"token": magnet},
+        )
+
+        result = find_best_download("Inception", {}, plugins=[plugin])
+
+        self.assertEqual("torrent", result["source"])
+        self.assertEqual(magnet, result["url"])
+        self.assertTrue(is_supported_download_link("torrent", magnet))
+        resource = ResourceResult("Inception 2010 2160p", "torrent", magnet)
+        self.assertTrue(resource.is_supported)
+        self.assertFalse(resource.is_cloud)
+
+    def test_畸形magnet会被拒绝并回退到有效链接(self):
+        invalid_magnets = [
+            "magnet:?xt=urn:btih:too-short",
+            "magnet:?dn=Inception",
+            "magnet:?xt=urn:btih:3E979C3E183261623F9F390B8355CA109DCF0825\nSECOND_LINE",
+            "magnet://?xt=urn:btih:3E979C3E183261623F9F390B8355CA109DCF0825",
+        ]
+        for magnet in invalid_magnets:
+            with self.subTest(magnet=repr(magnet)):
+                self.assertFalse(is_supported_download_link("torrent", magnet))
+
+        plugin = FakePlugin(
+            [
+                ResourceResult("Inception 2010 2160p BluRay", "torrent", "invalid"),
+                ResourceResult("Inception 2010 1080p WEB-DL", "baidu", "valid"),
+            ],
+            {
+                "invalid": invalid_magnets[0],
+                "valid": "https://pan.baidu.com/s/fallback",
+            },
+        )
+
+        result = find_best_download("Inception", {}, plugins=[plugin])
+
+        self.assertEqual("baidu", result["source"])
+        self.assertEqual("https://pan.baidu.com/s/fallback", result["url"])
+
 
 if __name__ == "__main__":
     unittest.main()

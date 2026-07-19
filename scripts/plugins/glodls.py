@@ -1,5 +1,5 @@
 """GloDLS (glodls.site) 搜索插件。
-支持搜索 torrent 并尝试提取百度/迅雷分享链接。
+支持按电影分类搜索 torrent，并关联标题与磁力链接。
 """
 
 import re
@@ -9,6 +9,7 @@ import urllib.request
 from typing import Optional
 
 from . import ResourcePlugin, ResourceResult
+from ._html import iter_links, iter_rows
 
 
 class Plugin(ResourcePlugin):
@@ -17,50 +18,58 @@ class Plugin(ResourcePlugin):
     requires_auth = False
     url = "https://glodls.site"
 
-    def search(self, query: str, page: int = 1) -> list[ResourceResult]:
-        params = urllib.parse.urlencode({"search": query})
-        search_url = f"{self.url}/search.php?{params}"
-        request = urllib.request.Request(search_url, headers={
+    def _fetch_html(self, url: str) -> str | None:
+        request = urllib.request.Request(url, headers={
             "User-Agent": "Mozilla/5.0 (compatible; CinemaManager/1.0)",
         })
-
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
-                html = response.read().decode("utf-8", errors="ignore")
+                return response.read().decode("utf-8", errors="ignore")
         except Exception as error:
             print(f"[glodls] 搜索失败：{error}", file=sys.stderr)
+            return None
+
+    def search(self, query: str, page: int = 1) -> list[ResourceResult]:
+        params = urllib.parse.urlencode({"search": query, "cat": 1})
+        search_html = self._fetch_html(f"{self.url}/search.php?{params}")
+        if search_html is None:
             return []
 
         results = []
-        pattern = re.compile(r'<a href="(/[^"]+)"[^>]*>([^<]+)</a>', re.I)
-        for match in pattern.finditer(html):
-            _, title = match.groups()
-            if not title or len(title.strip()) < 5:
+        seen_magnets = set()
+        for row in iter_rows(search_html):
+            links = list(iter_links(row))
+            title_link = next(
+                (
+                    link for link in links
+                    if re.fullmatch(r"/[^?#]+-f-\d+\.html", link[0], re.I)
+                ),
+                None,
+            )
+            magnet = next(
+                (
+                    href for href, _, _, _ in links
+                    if href.lower().startswith("magnet:?xt=urn:btih:")
+                ),
+                None,
+            )
+            if title_link is None or magnet is None or magnet in seen_magnets:
                 continue
-            baidu_match = re.search(r'(https?://pan\.baidu\.com/s/[^\s"\'<]+)', html)
-            xunlei_match = re.search(r'(https?://pan\.xunlei\.com/s/[^\s"\'<]+)', html)
-            url = baidu_match.group(1) if baidu_match else (xunlei_match.group(1) if xunlei_match else None)
-            if url:
-                source = "baidu" if "baidu" in url else "xunlei"
-                results.append(ResourceResult(
-                    title=title.strip(),
-                    source=source,
-                    url=url,
-                    site=self.name,
-                ))
+            seen_magnets.add(magnet)
+            _, full_title, visible_title, _ = title_link
+            title = full_title or visible_title
+            if len(title) < 5:
+                continue
+            results.append(ResourceResult(
+                title=title,
+                source="torrent",
+                url=magnet,
+                site=self.name,
+            ))
+            if len(results) >= 5:
                 break
 
-            magnet_match = re.search(r'(magnet:\?xt=urn:btih:[^"\s]+)', html)
-            if magnet_match:
-                results.append(ResourceResult(
-                    title=title.strip(),
-                    source="torrent",
-                    url=magnet_match.group(1),
-                    site=self.name,
-                ))
-                break
-
-        return results[:5]
+        return results
 
     def extract_link(self, resource: ResourceResult) -> Optional[str]:
-        return resource.url
+        return resource.url if resource.url.lower().startswith("magnet:") else None

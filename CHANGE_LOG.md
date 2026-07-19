@@ -4,13 +4,22 @@
 
 ### 新增
 
-- `btbtla`、`glodls`、`rargb` 三个插件的 `search()` 增加 magnet 链接提取：百度/迅雷链接都没匹配到时，尝试正则提取 `magnet:?xt=urn:btih:...`，作为 `source="torrent"` 的结果返回。
-- `cinema.py` 的 `find_best_download()` 放开对 `torrent` 来源的过滤，最终链接校验也认可 `magnet:` 开头的链接，使 magnet 结果能被选中输出。
+- 增加 `recommend --genre <类型> --min-rating <评分> --min-votes <票数>`：使用 TMDb Discover 获取电影候选，通过 OMDb 校验 IMDb 评分和投票数，并按排名逐部搜索现有内容源，输出首部有有效资源的电影 JSON。
+- 推荐服务支持 `config.json` 或 `TMDB_API_KEY`、`OMDB_API_KEY` 环境变量；API 请求错误会脱敏，避免将密钥写入诊断输出。
+- `btbtla`、`glodls`、`rargb` 三个插件支持返回 `source="torrent"` 的电影资源，并解析 `magnet:?xt=urn:btih:...` 最终链接。
+- `cinema.py` 的 `find_best_download()` 支持 `torrent` 来源，最终链接校验认可格式合法的 BTIH magnet，使磁力结果能参与评分、回退和输出。
 
-### 测试发现（三个插件目前都拿不到真实可用结果）
+### 修复
 
-- **btbtla**：`search()` 请求的是 `/?s=查询词`，但真实搜索入口是 `/search/查询词`——现在实际请求的是首页。即便改成正确入口，magnet/网盘链接也不在搜索页或详情页上，而是再深一层的 `/tdown/<id>.html` 子页面里，现有单次请求架构够不到。
-- **glodls**：magnet 链接确实直接出现在搜索结果页里，可行。但标题提取正则 `<a href="/...">` 匹配到的是页面导航链接（如 "Torrents"、"Signup"），不是真正的种子标题，导致结果标题与链接内容对不上。
-- **rargb.to**：`search` 参数似乎未被服务端处理，返回的始终是最新种子列表而非查询结果；magnet 链接也只在 `/torrent/xxx.html` 详情页里，列表页没有。
+- **btbtla**：搜索入口改为 `/search/<电影名>`，依次解析电影详情页和 `/tdown/*.html` 资源页；搜索阶段返回具体资源标题，最终只为被选中的候选请求下载页并提取 magnet。
+- **glodls**：搜索固定加入电影分类 `cat=1`，只匹配 `/*-f-<id>.html` 种子标题，并在同一个结果行内关联 magnet，避免导航标题和链接错配。
+- **rargb.to**：搜索入口改为 `/search/?search=<电影名>&category[]=movies`，只保留电影分类行；最终从对应 `/torrent/*.html` 详情页提取 magnet。
+- **核心流程**：恢复此前已测试的评分、回退、输出隔离和链接校验逻辑，新增 `torrent` 来源以及 BTIH magnet 的严格校验。
 
-以上三个问题的根源都是"只抓一层页面 + 全局正则找链接"这套写法，在加 magnet 之前百度/迅雷提取就已存在同样的结构性缺陷（此前也未曾真正生效），本次改动未引入新问题，但也未修复旧问题。
+### 修复前测试发现（现已解决）
+
+- **btbtla**：`search()` 曾请求 `/?s=查询词`，实际得到首页；magnet 位于详情页下一层的 `/tdown/<id>.html`，旧单次请求架构无法获取。
+- **glodls**：magnet 位于搜索结果页，但旧标题正则会匹配 "Torrents"、"Signup" 等导航链接，导致标题与链接错配。
+- **rargb.to**：旧 `/torrents.php?search=...` 入口返回最新列表而非查询结果，且 magnet 只存在于 `/torrent/*.html` 详情页。
+
+根因是“只抓一层页面并在全页查找链接”。现已改为按各站真实页面层级解析，并将标题与对应资源限制在同一结果节点内。

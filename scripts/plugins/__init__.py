@@ -10,7 +10,7 @@ class ResourceResult:
     """一条内容源搜索结果。"""
 
     title: str
-    source: str                    # "baidu" 或 "xunlei"
+    source: str                    # "baidu"、"xunlei" 或 "torrent"
     url: str                       # 直链或待解析令牌
     quality: str = ""              # "4K"、"1080p" 等
     size: str = ""
@@ -19,11 +19,11 @@ class ResourceResult:
 
     @property
     def is_supported(self) -> bool:
-        return self.source in ("baidu", "xunlei")
+        return self.source in ("baidu", "xunlei", "torrent")
 
     @property
     def is_cloud(self) -> bool:
-        return self.is_supported
+        return self.source in ("baidu", "xunlei")
 
 
 class ResourcePlugin(ABC):
@@ -44,7 +44,7 @@ class ResourcePlugin(ABC):
 
     @abstractmethod
     def extract_link(self, resource: ResourceResult) -> Optional[str]:
-        """返回百度网盘或迅雷的最终链接；无法解析时返回 None。"""
+        """返回百度、迅雷或 magnet 最终链接；无法解析时返回 None。"""
         ...
 
     def login(self) -> bool:

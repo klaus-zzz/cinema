@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Cinema Manager 检索插件设置向导。"""
+"""Cinema Manager 检索与推荐设置向导。"""
 
+import getpass
 import glob
 import json
 import os
@@ -17,7 +18,7 @@ def discover_plugins() -> list[dict]:
     plugins = []
     for path in sorted(glob.glob(os.path.join(PLUGINS_DIR, "*.py"))):
         name = os.path.basename(path).replace(".py", "")
-        if name.startswith("_") or name == "__init__":
+        if name.startswith("_") or name in {"__init__", "example"}:
             continue
         try:
             spec = {}
@@ -64,11 +65,17 @@ def ask(prompt: str, default: str = "") -> str:
     return value if value else default
 
 
+def ask_secret(prompt: str, current: str = "") -> str:
+    hint = "（已配置，回车保留）" if current else ""
+    value = getpass.getpass(f"{prompt}{hint}: ").strip()
+    return value if value else current
+
+
 def main():
     print("=" * 50)
-    print("🎬 Cinema Manager 检索设置")
+    print("🎬 Cinema Manager 检索与推荐设置")
     print("=" * 50)
-    print("仅返回最高质量的百度网盘或迅雷链接，不登录或操作网盘。")
+    print("搜索只返回链接，不登录、转存或操作网盘。")
 
     config = load_config()
     config.setdefault("plugins", {})
@@ -89,12 +96,38 @@ def main():
             choice = ask(f"启用 {plugin['display_name']}？(y/n)", default)
             plugin_config["enabled"] = choice.lower() == "y"
 
+    recommendation = config.setdefault("recommendation", {})
+    has_keys = bool(
+        recommendation.get("tmdb_api_key")
+        and recommendation.get("omdb_api_key")
+    )
+    choice = ask("配置 TMDb + OMDb 电影推荐？(y/n)", "y" if has_keys else "n")
+    if choice.lower() == "y":
+        print("申请地址：TMDb https://www.themoviedb.org/settings/api")
+        print("          OMDb https://www.omdbapi.com/apikey.aspx")
+        recommendation["tmdb_api_key"] = ask_secret(
+            "TMDb API Key",
+            recommendation.get("tmdb_api_key", ""),
+        )
+        recommendation["omdb_api_key"] = ask_secret(
+            "OMDb API Key",
+            recommendation.get("omdb_api_key", ""),
+        )
+        recommendation.setdefault("language", "zh-CN")
+        recommendation.setdefault("candidate_limit", 10)
+
     save_config(config)
 
     enabled = [name for name, value in config["plugins"].items() if value.get("enabled")]
+    recommendation_ready = bool(
+        (os.environ.get("TMDB_API_KEY") or recommendation.get("tmdb_api_key"))
+        and (os.environ.get("OMDB_API_KEY") or recommendation.get("omdb_api_key"))
+    )
     print(f"\n已启用插件：{', '.join(enabled) if enabled else '无'}")
-    print("支持结果：百度网盘、迅雷")
-    print("完成！可运行：python3 scripts/cinema.py search \"片名\"\n")
+    print(f"电影推荐：{'已配置' if recommendation_ready else '未配置'}")
+    print("支持结果：百度网盘、迅雷和磁力链接")
+    print("完成！可运行：python3 scripts/cinema.py search \"片名\"")
+    print("            python3 scripts/cinema.py recommend --genre \"悬疑\"\n")
 
 
 if __name__ == "__main__":
