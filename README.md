@@ -1,14 +1,14 @@
 # 🎬 Cinema Manager - Hermes 技能
 
-一个轻量级 [Hermes Agent](https://github.com/nousresearch/hermes-agent) 技能：搜索已配置的内容源，并且只返回 **一个综合质量最高的百度网盘或迅雷链接**。
+一个轻量级 [Hermes Agent](https://github.com/nousresearch/hermes-agent) 技能：搜索已配置的内容源，并返回 **一个最高质量的百度网盘、迅雷或磁力链接**。
 
 项目不会登录、转存或修改任何网盘内容。
 
 ## 功能
 
 - 🔍 基于插件搜索内容源
-- 🎯 只接受 `baidu` 和 `xunlei` 结果
-- 📊 按分辨率、片源、HDR、音频、编码和字幕综合评分
+- 🎯 支持百度网盘、迅雷链接和 torrent 磁力链接
+- 📊 按标题质量评分（分辨率、片源等优先级）
 - 🔗 按分数依次解析，最高分链接失败时自动回退
 - 📤 标准输出只包含最终链接，诊断信息写入标准错误
 
@@ -46,17 +46,17 @@ python3 scripts/setup.py                   # 配置插件
 ```json
 {
   "plugins": {
-    "local_catalog": {
-      "enabled": true,
-      "path": "catalog.json"
-    },
+    "local_catalog": { "enabled": true, "path": "catalog.json" },
     "wp365": { "enabled": false },
+    "glodls": { "enabled": false },
+    "rargb": { "enabled": false },
+    "btbtla": { "enabled": false },
     "example": { "enabled": false }
   }
 }
 ```
 
-不再需要网盘 Cookie、账号密码、保存目录或元数据 API Key。
+无需网盘 Cookie、账号密码、保存目录或元数据 API Key。
 
 ## 本地授权链接目录
 
@@ -88,21 +88,10 @@ cp catalog.example.json catalog.json
 ## 选择逻辑
 
 1. 搜索全部已启用插件。
-2. 丢弃来源不是 `baidu` 或 `xunlei` 的结果。
-3. 按下表对标题进行综合评分。
+2. 优先支持百度、迅雷和 torrent（磁力）链接。
+3. 按标题对结果进行质量评分（分辨率优先：8K > 4K > 1080p）。
 4. 从最高分到最低分依次解析链接。
 5. 返回第一个成功解析的链接并停止。
-
-| 因素 | 最佳 | 最低识别项 |
-|---|---|---|
-| 分辨率 | 4320p/8K (+120)、2160p/4K/UHD (+100) | 480p (+5) |
-| 片源 | BluRay (+90)、REMUX (+85) | CAM (+5) |
-| HDR | Dolby Vision (+30) | HDR (+15) |
-| 音频 | Atmos (+15) | AAC (+2) |
-| 编码 | H.265/HEVC/x265 (+10) | H.264/x264 (+5) |
-| 字幕 | 包含 (+5) | 无 (0) |
-
-评分只分析搜索结果标题，不会读取真实视频流，因此无法识别标题虚标。
 
 ## 添加内容源
 
@@ -123,7 +112,7 @@ class Plugin(ResourcePlugin):
         ...
 ```
 
-`ResourceResult.source` 必须是 `baidu` 或 `xunlei`。然后在 `config.json` 中启用插件，或重新运行 `scripts/setup.py`。
+`ResourceResult.source` 支持 `baidu`、`xunlei` 或 `torrent`（磁力链接）。然后在 `config.json` 中启用插件，或重新运行 `scripts/setup.py`。
 
 ## 测试
 
